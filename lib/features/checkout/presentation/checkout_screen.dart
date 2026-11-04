@@ -177,8 +177,32 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   double _rowAmount(_MixedPaymentRow row) =>
       double.tryParse(row.amountCtrl.text.trim().replaceAll(',', '.')) ?? 0.0;
 
+  /// Métodos cuyo monto se expresa en Bolívares (Bs); el resto en dólares.
+  static const Set<String> _bsMethods = {'EFECTIVO_BS', 'PAGOMOVIL'};
+
+  bool _isBsMethod(String method) => _bsMethods.contains(method);
+
+  /// Etiqueta del monto según la moneda del método (no pedir $ donde el
+  /// cajero escribe Bs).
+  String _mixedRowLabel(_MixedPaymentRow row) =>
+      _isBsMethod(row.method) ? 'Monto (Bs)' : 'Monto (\$)';
+
+  /// Convierte el monto escrito de una fila a SU EQUIVALENTE EN DÓLARES,
+  /// usando la tasa del día para los métodos en Bs (los demás ya son USD).
+  /// Todos los cálculos del mixto (suma, comparación con el total y elección
+  /// del método de mayor monto) deben usar este valor, o se mezclan monedas
+  /// y el reparto queda mal.
+  double _rowToUsd(_MixedPaymentRow row) {
+    final amount = _rowAmount(row);
+    final rate = widget.currentRate;
+    if (_isBsMethod(row.method)) {
+      return (rate != null && rate > 0) ? amount / rate : 0.0;
+    }
+    return amount;
+  }
+
   double get _mixedAssigned =>
-      _mixedRows.fold(0.0, (sum, row) => sum + _rowAmount(row));
+      _mixedRows.fold(0.0, (sum, row) => sum + _rowToUsd(row));
 
   static double _round2(double value) => (value * 100).roundToDouble() / 100;
 
@@ -203,19 +227,26 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     });
   }
 
-  /// Reglas: ≥2 partes, cada monto > 0 y la suma debe cubrir el
-  /// total (tolerancia de $0.01). Devuelve el mensaje o null si está bien.
+  /// Reglas: ≥2 partes, cada monto > 0 y la suma —con Bs convertidos a USD
+  /// con la tasa del día— debe cubrir el total (tolerancia de $0.01).
+  /// Devuelve el mensaje o null si está bien.
   String? _validateMixedPayment() {
     if (_mixedRows.length < 2) {
       return 'Para un pago mixto agrega al menos dos métodos.';
     }
+    final usesBs = _mixedRows.any((row) => _isBsMethod(row.method));
+    final rate = widget.currentRate;
+    if (usesBs && (rate == null || rate <= 0)) {
+      return 'Para pagos en Bs falta la tasa de cambio del día.';
+    }
+
     double suma = 0;
     for (final row in _mixedRows) {
       final texto = row.amountCtrl.text.trim().replaceAll(',', '.');
       final monto = texto.isEmpty ? null : double.tryParse(texto);
       if (monto == null) return 'Escribe cuánto se pagó con cada método.';
       if (monto <= 0) return 'Cada parte del pago debe ser mayor que cero.';
-      suma += monto;
+      suma += _rowToUsd(row);
     }
     suma = _round2(suma);
     final total = _calculatedTotal;
@@ -314,9 +345,9 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
               inputFormatters: [
                 FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d*')),
               ],
-              decoration: const InputDecoration(
-                labelText: 'Monto (\$)',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: _mixedRowLabel(row),
+                border: const OutlineInputBorder(),
                 isDense: true,
               ),
               onChanged: (_) => setState(() => _mixedError = null),
@@ -425,7 +456,12 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       }
       pagos = [
         for (final row in _mixedRows)
-          PaymentSplit(method: row.method, amount: _round2(_rowAmount(row))),
+          PaymentSplit(
+            method: row.method,
+            // Se envían en USD (mismo contrato que el panel): los montos en
+            // Bs se convierten con la tasa del día.
+            amount: _round2(_rowToUsd(row)),
+          ),
       ];
       // Regla del panel y del server: el método del pedido es el de mayor
       // monto; el reparto completo viaja en `pagos`.
@@ -619,7 +655,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                         onTapOutside: (_) =>
                             FocusManager.instance.primaryFocus?.unfocus(),
                         textInputAction: TextInputAction.next,
-                        keyboardType: TextInputType.text,
+                        keyboardType: TextInputType.number,
                         decoration: const InputDecoration(
                           labelText:
                               'Número de Referencia de Pago (Opcional)',

@@ -97,6 +97,45 @@ class CartNotifier extends Notifier<List<CartItem>> {
     _persist();
   }
 
+  /// Carga items de una lista guardada al carrito. Con `replace: true`
+  /// reemplaza el carrito por completo; si no, suma cantidades por variación
+  /// respetando el `maxStock` actual (el stock pudo cambiar desde que se
+  /// guardó la lista). Los items sin stock se descartan y las cantidades se
+  /// ajustan al máximo para nunca vender de más.
+  void addItems(List<CartItem> items, {bool replace = false}) {
+    final normalized = <CartItem>[
+      for (final item in items)
+        if (item.maxStock > 0 && item.quantity > 0)
+          item.copyWith(
+            quantity: item.quantity.clamp(1, item.maxStock).toInt(),
+          ),
+    ];
+
+    if (replace) {
+      state = normalized;
+      _persist();
+      return;
+    }
+
+    final merged = List<CartItem>.from(state);
+    for (final incoming in normalized) {
+      final index =
+          merged.indexWhere((i) => i.variationId == incoming.variationId);
+      if (index == -1) {
+        merged.add(incoming);
+      } else {
+        final current = merged[index];
+        merged[index] = current.copyWith(
+          quantity: (current.quantity + incoming.quantity)
+              .clamp(1, current.maxStock)
+              .toInt(),
+        );
+      }
+    }
+    state = merged;
+    _persist();
+  }
+
   void clear() {
     state = [];
     _persist();

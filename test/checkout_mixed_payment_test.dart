@@ -86,6 +86,7 @@ void main() {
     WidgetTester tester, {
     required void Function(CreateOrderIn payload) onSubmit,
     bool overrideConfig = false,
+    double? currentRate,
   }) async {
     // Pantalla alta: el formulario completo cabe sin scrollear.
     tester.view.physicalSize = const Size(900, 2400);
@@ -103,6 +104,7 @@ void main() {
           home: CheckoutScreen(
             cartItems: [OrderItemIn(variationId: 1, quantity: 2)],
             subtotal: 20.0,
+            currentRate: currentRate,
             onSubmitOrder: (payload) async => onSubmit(payload),
           ),
         ),
@@ -127,13 +129,15 @@ void main() {
   testWidgets('pago mixto: arma el reparto y elige el método de mayor monto',
       (tester) async {
     CreateOrderIn? captured;
-    await pumpCheckout(tester, onSubmit: (p) => captured = p);
+    await pumpCheckout(tester,
+        onSubmit: (p) => captured = p, currentRate: 36.5);
 
     await fillName(tester);
     await selectPaymentOption(tester, 'Pago mixto (varios métodos)');
-    await tester.enterText(mixedAmount(0), '5');
+    await tester.enterText(mixedAmount(0), '5'); // EFECTIVO_USD ($)
     await tester.pump();
-    await tester.enterText(mixedAmount(1), '15');
+    // PagoMóvil es en Bs: Bs 547.5 a tasa 36.5 = $15.
+    await tester.enterText(mixedAmount(1), '547.5');
     await tester.pump();
 
     // Resumen del panel: asignado vs total.
@@ -153,13 +157,15 @@ void main() {
   testWidgets('pago mixto que no cubre el total no se envía y avisa',
       (tester) async {
     CreateOrderIn? captured;
-    await pumpCheckout(tester, onSubmit: (p) => captured = p);
+    await pumpCheckout(tester,
+        onSubmit: (p) => captured = p, currentRate: 36.5);
 
     await fillName(tester);
     await selectPaymentOption(tester, 'Pago mixto (varios métodos)');
-    await tester.enterText(mixedAmount(0), '5');
+    await tester.enterText(mixedAmount(0), '5'); // EFECTIVO_USD ($)
     await tester.pump();
-    await tester.enterText(mixedAmount(1), '10');
+    // PagoMóvil en Bs: Bs 365 a tasa 36.5 = $10 → total $15 de $20.
+    await tester.enterText(mixedAmount(1), '365');
     await tester.pump();
 
     expect(find.text('Asignado \$15.00 de \$20.00'), findsOneWidget);
@@ -171,6 +177,25 @@ void main() {
       find.textContaining('El pago mixto suma \$15.00'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('pago mixto con Bs pero sin tasa no se envía y avisa',
+      (tester) async {
+    CreateOrderIn? captured;
+    // Sin currentRate no se puede convertir Bs a USD: se rechaza el envío.
+    await pumpCheckout(tester, onSubmit: (p) => captured = p);
+
+    await fillName(tester);
+    await selectPaymentOption(tester, 'Pago mixto (varios métodos)');
+    await tester.enterText(mixedAmount(0), '5');
+    await tester.pump();
+    await tester.enterText(mixedAmount(1), '365');
+    await tester.pump();
+
+    await submit(tester);
+
+    expect(captured, isNull);
+    expect(find.textContaining('falta la tasa'), findsOneWidget);
   });
 
   testWidgets('agrega y quita filas del pago mixto', (tester) async {

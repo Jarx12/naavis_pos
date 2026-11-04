@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/db/app_providers.dart';
@@ -13,6 +14,18 @@ import 'features/checkout/presentation/pos_screen.dart';
 void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
+
+    // Respetar el área de los botones del sistema en Android: sin esto, con
+    // el edge-to-edge el contenido de abajo puede quedar "detrás" de la barra
+    // de navegación. Se la pinta opaca y con iconos oscuros; los insets
+    // reales (SafeArea) los resuelve cada pantalla en su Scaffold.
+    SystemChrome.setSystemUIOverlayStyle(
+      const SystemUiOverlayStyle(
+        systemNavigationBarColor: Colors.white,
+        systemNavigationBarIconBrightness: Brightness.dark,
+        systemNavigationBarDividerColor: Colors.black12,
+      ),
+    );
 
     // En web, decidir ANTES de runApp si el navegador puede compilar el
     // sqlite3.wasm de drift; si no, la app entera usa el modo respaldo

@@ -14,10 +14,12 @@ import '../data/outbox_service.dart';
 import 'providers/cart_provider.dart';
 import 'providers/display_options.dart';
 import 'providers/search_provider.dart';
+import 'providers/stored_lists_provider.dart';
 import 'widgets/order_conflict_dialog.dart';
 import 'widgets/outbox_sheet.dart';
 import 'widgets/product_image_viewer.dart';
 import 'widgets/search_input_bar.dart';
+import 'widgets/stored_lists_sheet.dart';
 import 'widgets/variation_selection_dialog.dart';
 import 'widgets/cart_panel.dart';
 import 'checkout_screen.dart';
@@ -54,6 +56,8 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     final displayOptions = ref.watch(displayOptionsProvider);
     final outboxRows = ref.watch(outboxRowsProvider).value ?? const [];
     final attentionCount = outboxRows.where((r) => r.needsAttention).length;
+    final savedListsAsync = ref.watch(storedListsProvider);
+    final savedListsCount = savedListsAsync.value?.length ?? 0;
 
     // Reacciones a eventos de la cola disparados por los reenvíos de
     // fondo (timer de reintentos / vuelta de la red).
@@ -116,6 +120,24 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                 ),
                 tooltip: 'Opciones de visualización',
                 onPressed: () => _showDisplayOptionsDialog(context),
+              ),
+              IconButton(
+                icon: Badge(
+                  isLabelVisible: savedListsCount > 0,
+                  child: const Icon(Icons.bookmarks_outlined),
+                ),
+                tooltip: 'Listas guardadas',
+                onPressed: () async {
+                  final loaded = await StoredListsSheet.show(context);
+                  if (loaded == true && context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('La lista se cargó en el carrito.'),
+                        duration: Duration(seconds: 2),
+                      ),
+                    );
+                  }
+                },
               ),
               if (cartItems.isNotEmpty)
                 IconButton(

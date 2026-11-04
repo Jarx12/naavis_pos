@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../domain/stored_list_model.dart';
 import '../providers/cart_provider.dart';
+import '../providers/stored_lists_provider.dart';
 import 'rate_staleness_chip.dart';
 
 class CartPanel extends ConsumerWidget {
@@ -38,12 +40,18 @@ class CartPanel extends ConsumerWidget {
                   style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
                 ),
               ),
-              if (cartItems.isNotEmpty)
+              if (cartItems.isNotEmpty) ...[
+                IconButton(
+                  icon: const Icon(Icons.bookmark_add_outlined, size: 22),
+                  tooltip: 'Guardar lista de artículos',
+                  onPressed: () => _promptSaveList(context, ref),
+                ),
                 IconButton(
                   icon: const Icon(Icons.delete_sweep, size: 22),
                   tooltip: 'Vaciar carrito',
                   onPressed: cartNotifier.clear,
                 ),
+              ],
             ],
           ),
           const Divider(height: 1),
@@ -208,6 +216,110 @@ class CartPanel extends ConsumerWidget {
         ],
       ),
     );
+  }
+
+  /// Abre el diálogo para guardar el carrito actual como lista local
+  /// (conveniencia del cajero). Si ya existe una lista con el mismo nombre,
+  /// pide confirmación para reemplazarla.
+  Future<void> _promptSaveList(BuildContext context, WidgetRef ref) async {
+    final cartItems = ref.read(cartProvider);
+    if (cartItems.isEmpty) return;
+
+    // Listas actuales: para sugerir el próximo número y detectar nombres
+    // repetidos. Se leen solo al abrir el diálogo.
+    var existing = const <StoredList>[];
+    try {
+      existing = await ref.read(storedListsProvider.future);
+    } catch (_) {
+      existing = const [];
+    }
+    if (!context.mounted) return;
+
+    final nameController = TextEditingController(
+      text: 'Lista ${existing.length + 1}',
+    );
+
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Guardar lista de artículos'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Se guardarán los artículos del carrito en este equipo para '
+              'recuperarlos luego desde el POS.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: nameController,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Nombre de la lista',
+                border: OutlineInputBorder(),
+              ),
+              onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, nameController.text.trim()),
+            child: const Text('Guardar'),
+          ),
+        ],
+      ),
+    );
+
+    if (name == null || name.isEmpty) return;
+    if (!context.mounted) return;
+
+    final notifier = ref.read(storedListsProvider.notifier);
+
+    // Nombre repetido: se reemplaza la lista existente si el cajero confirma.
+    final collision = existing
+        .where((l) => l.name.trim().toLowerCase() == name.toLowerCase())
+        .toList();
+    if (collision.isNotEmpty) {
+      final replace = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('La lista ya existe'),
+          content: Text(
+            'Ya existe una lista llamada "$name". ¿Quieres reemplazarla con '
+            'el carrito actual?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Reemplazar'),
+            ),
+          ],
+        ),
+      );
+      if (replace != true) return;
+      await notifier.deleteList(collision.first.id);
+    }
+
+    await notifier.addList(name: name, items: cartItems);
+
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Lista "$name" guardada.'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
   }
 
   Widget _buildTotalSection({required double subtotal, required double? rate}) {
