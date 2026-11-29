@@ -23,9 +23,12 @@ class OutboxSheet extends ConsumerWidget {
       showDragHandle: true,
       builder: (_) => const FractionallySizedBox(
         heightFactor: 0.8,
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: OutboxSheet(),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: OutboxSheet(),
+          ),
         ),
       ),
     );

@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:naavis_pos/core/db/app_database.dart';
 import 'package:naavis_pos/core/db/app_providers.dart';
 import 'package:naavis_pos/core/images/catalog_image.dart';
+import 'package:naavis_pos/main.dart';
 import 'package:naavis_pos/features/auth/data/auth_repository.dart';
 import 'package:naavis_pos/features/catalog/domain/category_model.dart';
 import 'package:naavis_pos/features/catalog/domain/product_model.dart';
@@ -81,6 +82,12 @@ const ProductDetailOut _fakeProductTwoImages = ProductDetailOut(
     ProductImageOut(id: 12, imageUrl: '/media/b.jpg'),
   ],
 );
+
+/// Carrito vacío determinista para tests del POS sin hidratación asíncrona.
+class _EmptyCartNotifier extends CartNotifier {
+  @override
+  List<CartItem> build() => const [];
+}
 
 /// Carrito con productos, para que "PROCESAR COBRO" quede habilitado.
 class _SeededCartNotifier extends CartNotifier {
@@ -1091,6 +1098,185 @@ void authErrorGroup() {
         await loginError(repo),
         'Ocurrió un error inesperado. Inténtalo de nuevo.',
       );
+    });
+  });
+
+  group('SnackBar y la barra de navegación de Android', () {
+    const navBar = 48.0;
+
+    Future<void> pumpPosWithNavBar(
+      WidgetTester tester, {
+      required Size size,
+      required bool withCart,
+      ThemeData? theme,
+    }) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            productsProvider.overrideWith((ref) async => const [_fakeProduct]),
+            categoriesProvider.overrideWith((ref) async => const []),
+            syncServiceProvider.overrideWithValue(_FakeSyncService()),
+            currentExchangeRateProvider
+                .overrideWith(() => _FakeExchangeRateNotifier()),
+            outboxRowsProvider
+                .overrideWith((ref) => Stream.fromIterable(const [])),
+            cartProvider.overrideWith(
+              () => withCart ? _SeededCartNotifier() : _EmptyCartNotifier(),
+            ),
+          ],
+          child: MaterialApp(
+            theme: theme ?? buildAppTheme(),
+            home: Builder(
+              builder: (context) {
+                final mq = MediaQuery.of(context);
+                return MediaQuery(
+                  data: mq.copyWith(
+                    viewPadding: mq.viewPadding.copyWith(bottom: navBar),
+                    padding: mq.padding.copyWith(bottom: navBar),
+                  ),
+                  child: const PosScreen(),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+        'en móvil con carrito vacío el SnackBar queda sobre la barra de Android',
+        (tester) async {
+      await pumpPosWithNavBar(
+        tester,
+        size: const Size(400, 800),
+        withCart: false,
+      );
+
+      await tester.tap(find.byTooltip('Actualizar catálogo'));
+      await tester.pumpAndSettle();
+
+      final snackRect = tester.getRect(find.byType(SnackBar));
+      expect(snackRect.bottom, lessThanOrEqualTo(800 - navBar));
+    });
+
+    testWidgets(
+        'en móvil con carrito vacío el mensaje fijo tampoco queda bajo la barra de Android',
+        (tester) async {
+      await pumpPosWithNavBar(
+        tester,
+        size: const Size(400, 800),
+        withCart: false,
+        theme: ThemeData(),
+      );
+
+      await tester.tap(find.byTooltip('Actualizar catálogo'));
+      await tester.pumpAndSettle();
+
+      final textRect = tester.getRect(find.text('Catálogo actualizado'));
+      expect(textRect.bottom, lessThanOrEqualTo(800 - navBar));
+    });
+
+    testWidgets(
+        'en móvil con carrito visible el SnackBar queda sobre la barra del carrito',
+        (tester) async {
+      await pumpPosWithNavBar(
+        tester,
+        size: const Size(400, 800),
+        withCart: true,
+      );
+
+      await tester.tap(find.byTooltip('Actualizar catálogo'));
+      await tester.pumpAndSettle();
+
+      final snackRect = tester.getRect(find.byType(SnackBar));
+      final cartBarRect = tester.getRect(
+        find.ancestor(
+          of: find.byIcon(Icons.shopping_cart),
+          matching: find.byType(Material),
+        ).first,
+      );
+      expect(snackRect.bottom, lessThanOrEqualTo(cartBarRect.top));
+    });
+
+    testWidgets(
+        'en pantalla ancha el SnackBar queda sobre la barra de Android',
+        (tester) async {
+      await pumpPosWithNavBar(
+        tester,
+        size: const Size(1200, 800),
+        withCart: false,
+      );
+
+      await tester.tap(find.byTooltip('Actualizar catálogo'));
+      await tester.pumpAndSettle();
+
+      final snackRect = tester.getRect(find.byType(SnackBar));
+      expect(snackRect.bottom, lessThanOrEqualTo(800 - navBar));
+    });
+  });
+
+  group('Configuración de tolerancia en búsqueda difusa', () {
+    testWidgets(
+        'bajar tolerancia a 0 desde Configuración exige coincidencia exacta',
+        (tester) async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            productsProvider.overrideWith((ref) async => const [_fakeProduct]),
+            categoriesProvider.overrideWith((ref) async => const []),
+            syncServiceProvider.overrideWithValue(_FakeSyncService()),
+            currentExchangeRateProvider
+                .overrideWith(() => _FakeExchangeRateNotifier()),
+            outboxRowsProvider
+                .overrideWith((ref) => Stream.fromIterable(const [])),
+            cartProvider.overrideWith(() => _EmptyCartNotifier()),
+          ],
+          child: MaterialApp(theme: buildAppTheme(), home: const PosScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Con tolerancia por defecto (2), "prodcuto" encuentra "Producto de prueba".
+      await tester.enterText(find.byType(TextField), 'prodcuto');
+      await tester.pumpAndSettle();
+      expect(find.text('Producto de prueba'), findsOneWidget);
+
+      // Abrimos Configuración y bajamos la tolerancia a Exacta (0).
+      await tester.tap(find.byTooltip('Opciones de visualización'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Tolerancia a errores'), findsOneWidget);
+      expect(find.text('Normal (2)'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Reducir tolerancia'));
+      await tester.pumpAndSettle();
+      expect(find.text('Baja (1)'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Reducir tolerancia'));
+      await tester.pumpAndSettle();
+      expect(find.text('Exacta (0)'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Listo'));
+      await tester.pumpAndSettle();
+
+      // Ahora el typo ya no matchea, pero la búsqueda exacta sí.
+      expect(find.text('Producto de prueba'), findsNothing);
+      await tester.enterText(find.byType(TextField), 'producto');
+      await tester.pumpAndSettle();
+      expect(find.text('Producto de prueba'), findsOneWidget);
     });
   });
 }

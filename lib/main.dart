@@ -51,6 +51,22 @@ Future<bool> _storageGate() async {
   }
 }
 
+/// Tema compartido por la app y los tests de widgets.
+///
+/// `SnackBarBehavior.floating` hace que `Scaffold` posicione los mensajes
+/// por encima del área segura inferior (barra de navegación de Android), del
+/// `bottomNavigationBar` y del teclado, evitando que queden detrás de los
+/// botones del sistema.
+ThemeData buildAppTheme() {
+  return ThemeData(
+    colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
+    useMaterial3: true,
+    snackBarTheme: const SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+    ),
+  );
+}
+
 class MyApp extends ConsumerWidget {
   const MyApp({super.key});
 
@@ -60,10 +76,7 @@ class MyApp extends ConsumerWidget {
     return MaterialApp(
       title: 'NaaviS - SPV',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
-        useMaterial3: true,
-      ),
+      theme: buildAppTheme(),
       home: authState.isLoading
           ? const Scaffold(body: Center(child: CircularProgressIndicator()))
           : authState.isAuthenticated

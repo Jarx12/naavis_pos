@@ -115,7 +115,8 @@ class _PosScreenState extends ConsumerState<PosScreen> {
               IconButton(
                 icon: Badge(
                   isLabelVisible: displayOptions.showInvisible ||
-                      displayOptions.showOutOfStock,
+                      displayOptions.showOutOfStock ||
+                      displayOptions.fuzzyTolerance != kDefaultFuzzyTolerance,
                   child: const Icon(Icons.tune),
                 ),
                 tooltip: 'Opciones de visualización',
@@ -128,12 +129,18 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                 ),
                 tooltip: 'Listas guardadas',
                 onPressed: () async {
-                  final loaded = await StoredListsSheet.show(context);
-                  if (loaded == true && context.mounted) {
+                  final result = await StoredListsSheet.show(context);
+                  if (result != null && context.mounted) {
+                    final msg = result.savedQuickListName != null
+                        ? 'Lista "${result.loadedListName}" cargada. '
+                            'Carrito anterior guardado en '
+                            '"${result.savedQuickListName}".'
+                        : 'Lista "${result.loadedListName}" cargada en el '
+                            'carrito.';
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('La lista se cargó en el carrito.'),
-                        duration: Duration(seconds: 2),
+                      SnackBar(
+                        content: Text(msg),
+                        duration: const Duration(seconds: 3),
                       ),
                     );
                   }
@@ -155,8 +162,9 @@ class _PosScreenState extends ConsumerState<PosScreen> {
           body: isWide
               ? _WideLayout()
               : _NarrowLayout(),
-          bottomNavigationBar:
-              isWide ? null : const _MobileCartBar(),
+          bottomNavigationBar: (!isWide && cartItems.isNotEmpty)
+              ? const _MobileCartBar()
+              : null,
         );
       },
     );
@@ -266,8 +274,20 @@ class _PosScreenState extends ConsumerState<PosScreen> {
     }
   }
 
-  /// Configuración del POS: switches de visualización (persistidos) y
-  /// mantenimiento de datos (re-seed del catálogo).
+  /// Etiqueta legible para el nivel de tolerancia a typos en búsqueda.
+  static String _fuzzyToleranceLabel(int value) {
+    return switch (value) {
+      0 => 'Exacta (0)',
+      1 => 'Baja (1)',
+      2 => 'Normal (2)',
+      3 => 'Alta (3)',
+      _ => 'Muy alta ($value)',
+    };
+  }
+
+  /// Configuración del POS: switches de visualización, tolerancia de
+  /// búsqueda difusa (persistidos) y mantenimiento de datos (re-seed del
+  /// catálogo).
   void _showDisplayOptionsDialog(BuildContext context) {
     showDialog<void>(
       context: context,
@@ -278,87 +298,167 @@ class _PosScreenState extends ConsumerState<PosScreen> {
             final notifier = ref.read(displayOptionsProvider.notifier);
             return AlertDialog(
               title: const Text('Configuración'),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Productos ocultos'),
-                    subtitle: const Text(
-                        'No visibles en la tienda (badge "OCULTO")'),
-                    value: options.showInvisible,
-                    onChanged: (v) {
-                      notifier.setShowInvisible(v);
-                      setLocal(() {});
-                    },
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Productos agotados'),
-                    subtitle: const Text(
-                        'Sin stock (badge "AGOTADO")'),
-                    value: options.showOutOfStock,
-                    onChanged: (v) {
-                      notifier.setShowOutOfStock(v);
-                      setLocal(() {});
-                    },
-                  ),
-                  const Divider(height: 24),
-                  const Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      'Datos',
-                      style: TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  const Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      'Descarga el catálogo completo desde el servidor. '
-                      'Usalo en caso de problemas con la actualización '
-                      'del inventario o las fotos.',
-                      style: TextStyle(fontSize: 12, color: Colors.black54),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: OutlinedButton.icon(
-                      onPressed: () async {
-                        final confirm = await showDialog<bool>(
-                          context: dialogContext,
-                          builder: (ctx) => AlertDialog(
-                            title: const Text('Limpiar Catalogo'),
-                            content: const Text(
-                                'Se volverá a descargar el catálogo '
-                                'desde el servidor '
-                                '¿Continuar?'),
-                            actions: [
-                              TextButton(
-                                onPressed: () => Navigator.pop(ctx, false),
-                                child: const Text('Cancelar'),
-                              ),
-                              ElevatedButton(
-                                style: ElevatedButton.styleFrom(
-                                    backgroundColor: Colors.indigo),
-                                onPressed: () => Navigator.pop(ctx, true),
-                                child: const Text('Re-seed'),
-                              ),
-                            ],
-                          ),
-                        );
-                        if (confirm != true || !mounted) return;
-                        if (dialogContext.mounted) {
-                          Navigator.pop(dialogContext);
-                        }
-                        await _reseedCatalog();
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Productos ocultos'),
+                      subtitle: const Text(
+                          'No visibles en la tienda (badge "OCULTO")'),
+                      value: options.showInvisible,
+                      onChanged: (v) {
+                        notifier.setShowInvisible(v);
+                        setLocal(() {});
                       },
-                      icon: const Icon(Icons.cloud_sync_outlined, size: 18),
-                      label: const Text('Descarga completa del catálogo'),
                     ),
-                  ),
-                ],
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Productos agotados'),
+                      subtitle: const Text('Sin stock (badge "AGOTADO")'),
+                      value: options.showOutOfStock,
+                      onChanged: (v) {
+                        notifier.setShowOutOfStock(v);
+                        setLocal(() {});
+                      },
+                    ),
+                    const Divider(height: 24),
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Búsqueda',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('Tolerancia a errores'),
+                        Text(
+                          _fuzzyToleranceLabel(options.fuzzyTolerance),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: Colors.indigo,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        options.fuzzyTolerance == 0
+                            ? 'Solo coincidencias exactas, sin tolerancia a errores de escritura.'
+                            : 'Permite hasta ${options.fuzzyTolerance} '
+                                '${options.fuzzyTolerance == 1 ? 'error' : 'errores'} '
+                                'de escritura al buscar.',
+                        style: const TextStyle(
+                            fontSize: 12, color: Colors.black54),
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.remove_circle_outline),
+                          tooltip: 'Reducir tolerancia',
+                          onPressed:
+                              options.fuzzyTolerance > kMinFuzzyTolerance
+                                  ? () {
+                                      notifier.setFuzzyTolerance(
+                                        options.fuzzyTolerance - 1,
+                                      );
+                                      setLocal(() {});
+                                    }
+                                  : null,
+                        ),
+                        Expanded(
+                          child: Slider(
+                            value: options.fuzzyTolerance.toDouble(),
+                            min: kMinFuzzyTolerance.toDouble(),
+                            max: kMaxFuzzyTolerance.toDouble(),
+                            divisions:
+                                kMaxFuzzyTolerance - kMinFuzzyTolerance,
+                            label: '${options.fuzzyTolerance}',
+                            onChanged: (v) {
+                              notifier.setFuzzyTolerance(v.round());
+                              setLocal(() {});
+                            },
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.add_circle_outline),
+                          tooltip: 'Aumentar tolerancia',
+                          onPressed:
+                              options.fuzzyTolerance < kMaxFuzzyTolerance
+                                  ? () {
+                                      notifier.setFuzzyTolerance(
+                                        options.fuzzyTolerance + 1,
+                                      );
+                                      setLocal(() {});
+                                    }
+                                  : null,
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 24),
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Datos',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Descarga el catálogo completo desde el servidor. '
+                        'Usalo en caso de problemas con la actualización '
+                        'del inventario o las fotos.',
+                        style: TextStyle(fontSize: 12, color: Colors.black54),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          final confirm = await showDialog<bool>(
+                            context: dialogContext,
+                            builder: (ctx) => AlertDialog(
+                              title: const Text('Limpiar Catalogo'),
+                              content: const Text(
+                                  'Se volverá a descargar el catálogo '
+                                  'desde el servidor '
+                                  '¿Continuar?'),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(ctx, false),
+                                  child: const Text('Cancelar'),
+                                ),
+                                ElevatedButton(
+                                  style: ElevatedButton.styleFrom(
+                                      backgroundColor: Colors.indigo),
+                                  onPressed: () => Navigator.pop(ctx, true),
+                                  child: const Text('Re-seed'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (confirm != true || !mounted) return;
+                          if (dialogContext.mounted) {
+                            Navigator.pop(dialogContext);
+                          }
+                          await _reseedCatalog();
+                        },
+                        icon: const Icon(Icons.cloud_sync_outlined, size: 18),
+                        label: const Text('Descarga completa del catálogo'),
+                      ),
+                    ),
+                  ],
+                ),
               ),
               actions: [
                 TextButton(
@@ -596,6 +696,19 @@ class _MobileCartBar extends ConsumerWidget {
                 Expanded(
                   child: CartPanel(
                     currentRate: currentRate,
+                    onListSaved: (listName) {
+                      Navigator.of(sheetContext).pop();
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'Artículos enviados a la lista "$listName".',
+                            ),
+                            duration: const Duration(seconds: 2),
+                          ),
+                        );
+                      }
+                    },
                     onCheckout: () {
                       Navigator.of(sheetContext).pop();
                       // Open checkout once the sheet finishes popping.
@@ -763,11 +876,20 @@ class _ProductGrid extends ConsumerWidget {
           bool matchesQuery = true;
           if (query.isNotEmpty) {
             // Búsqueda difusa: la subcadena exacta tiene prioridad y,
-            // si no pega, se toleran hasta 1-2 typos según el largo de
-            // la consulta (los códigos numéricos quedan exactos).
-            final matchesName = fuzzyMatch(query, product.name);
+            // si no pega, se toleran typos según la tolerancia configurada
+            // (los códigos numéricos quedan exactos).
+            final tolerance = displayOptions.fuzzyTolerance;
+            final matchesName = fuzzyMatch(
+              query,
+              product.name,
+              maxTypos: tolerance,
+            );
             final matchesVariation = product.variations.any(
-              (v) => fuzzyMatch(query, v.variationType),
+              (v) => fuzzyMatch(
+                query,
+                v.variationType,
+                maxTypos: tolerance,
+              ),
             );
             matchesQuery = matchesName || matchesVariation;
           }
@@ -808,7 +930,9 @@ class _ProductGrid extends ConsumerWidget {
         }
 
         return GridView.builder(
-          padding: EdgeInsets.zero,
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.paddingOf(context).bottom,
+          ),
           // Auto-computes column count from available width. Cards never
           // get wider than ~200dp, so on a 360dp phone you get 2 columns;
           // on a 1200dp desktop you get ~6, without a single manual
@@ -1053,95 +1177,98 @@ void openCategoriesModal(BuildContext context, WidgetRef ref) {
           final selectedCategory = ref.watch(selectedCategoryProvider);
           final categoriesAsync = ref.watch(categoriesProvider);
 
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      'Categorías',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
+          return SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Categorías',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
-                    ),
-                    if (selectedCategory != null)
-                      TextButton.icon(
-                        icon: const Icon(Icons.clear, size: 18),
-                        label: const Text('Limpiar filtro'),
-                        onPressed: () {
-                          ref
-                              .read(selectedCategoryProvider.notifier)
-                              .state = null;
-                          Navigator.pop(modalContext);
-                        },
-                      ),
-                  ],
-                ),
-                const Divider(),
-                Expanded(
-                  child: categoriesAsync.when(
-                    loading: () => const Center(
-                      child: CircularProgressIndicator(),
-                    ),
-                    error: (err, _) => Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            'Error al cargar categorías: $err',
-                            style: const TextStyle(color: Colors.red),
-                            textAlign: TextAlign.center,
-                          ),
-                          const SizedBox(height: 8),
-                          ElevatedButton.icon(
-                            icon: const Icon(Icons.refresh, size: 18),
-                            label: const Text('Reintentar'),
-                            onPressed: () =>
-                                ref.invalidate(categoriesProvider),
-                          ),
-                        ],
-                      ),
-                    ),
-                    data: (categories) {
-                      if (categories.isEmpty) {
-                        return const Center(
-                          child: Text('No hay categorías disponibles.'),
-                        );
-                      }
-                      return ListView.builder(
-                        itemCount: categories.length,
-                        itemBuilder: (context, index) {
-                          final category = categories[index];
-                          final isSelected =
-                              selectedCategory?.id == category.id;
-
-                          return ListTile(
-                            title: Text(category.name),
-                            selected: isSelected,
-                            selectedTileColor: Colors.indigo.shade50,
-                            trailing: isSelected
-                                ? const Icon(
-                                    Icons.check_circle,
-                                    color: Colors.indigo,
-                                  )
-                                : null,
-                            onTap: () {
-                              ref
-                                  .read(selectedCategoryProvider.notifier)
-                                  .state = category;
-                              Navigator.pop(modalContext);
-                            },
-                          );
-                        },
-                      );
-                    },
+                      if (selectedCategory != null)
+                        TextButton.icon(
+                          icon: const Icon(Icons.clear, size: 18),
+                          label: const Text('Limpiar filtro'),
+                          onPressed: () {
+                            ref
+                                .read(selectedCategoryProvider.notifier)
+                                .state = null;
+                            Navigator.pop(modalContext);
+                          },
+                        ),
+                    ],
                   ),
-                ),
-              ],
+                  const Divider(),
+                  Expanded(
+                    child: categoriesAsync.when(
+                      loading: () => const Center(
+                        child: CircularProgressIndicator(),
+                      ),
+                      error: (err, _) => Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'Error al cargar categorías: $err',
+                              style: const TextStyle(color: Colors.red),
+                              textAlign: TextAlign.center,
+                            ),
+                            const SizedBox(height: 8),
+                            ElevatedButton.icon(
+                              icon: const Icon(Icons.refresh, size: 18),
+                              label: const Text('Reintentar'),
+                              onPressed: () =>
+                                  ref.invalidate(categoriesProvider),
+                            ),
+                          ],
+                        ),
+                      ),
+                      data: (categories) {
+                        if (categories.isEmpty) {
+                          return const Center(
+                            child: Text('No hay categorías disponibles.'),
+                          );
+                        }
+                        return ListView.builder(
+                          itemCount: categories.length,
+                          itemBuilder: (context, index) {
+                            final category = categories[index];
+                            final isSelected =
+                                selectedCategory?.id == category.id;
+
+                            return ListTile(
+                              title: Text(category.name),
+                              selected: isSelected,
+                              selectedTileColor: Colors.indigo.shade50,
+                              trailing: isSelected
+                                  ? const Icon(
+                                      Icons.check_circle,
+                                      color: Colors.indigo,
+                                    )
+                                  : null,
+                              onTap: () {
+                                ref
+                                    .read(selectedCategoryProvider.notifier)
+                                    .state = category;
+                                Navigator.pop(modalContext);
+                              },
+                            );
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
             ),
           );
         },

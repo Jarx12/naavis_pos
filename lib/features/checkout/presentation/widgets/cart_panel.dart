@@ -10,10 +10,16 @@ class CartPanel extends ConsumerWidget {
   final double? currentRate;
   final VoidCallback onCheckout;
 
+  /// Callback opcional que se ejecuta después de enviar el carrito a una
+  /// lista local (ej. para cerrar la hoja del carrito en móvil y mostrar el
+  /// mensaje en la pantalla principal).
+  final ValueChanged<String>? onListSaved;
+
   const CartPanel({
     super.key,
     required this.currentRate,
     required this.onCheckout,
+    this.onListSaved,
   });
 
   @override
@@ -236,7 +242,7 @@ class CartPanel extends ConsumerWidget {
     if (!context.mounted) return;
 
     final nameController = TextEditingController(
-      text: 'Lista ${existing.length + 1}',
+      text: nextAvailableListName(existing, prefix: 'Lista'),
     );
 
     final name = await showDialog<String>(
@@ -248,8 +254,8 @@ class CartPanel extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Se guardarán los artículos del carrito en este equipo para '
-              'recuperarlos luego desde el POS.',
+              'Los artículos del carrito se enviarán a esta lista local y '
+              'el carrito quedará vacío.',
             ),
             const SizedBox(height: 12),
             TextField(
@@ -311,11 +317,17 @@ class CartPanel extends ConsumerWidget {
     }
 
     await notifier.addList(name: name, items: cartItems);
+    ref.read(cartProvider.notifier).clear();
+
+    if (onListSaved != null) {
+      onListSaved!(name);
+      return;
+    }
 
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Lista "$name" guardada.'),
+          content: Text('Artículos enviados a la lista "$name".'),
           duration: const Duration(seconds: 2),
         ),
       );

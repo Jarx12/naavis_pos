@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:naavis_pos/core/db/app_database.dart';
 import 'package:naavis_pos/core/db/app_providers.dart';
+import 'package:naavis_pos/core/utils/fuzzy_match.dart';
 import 'package:naavis_pos/features/checkout/data/cart_store.dart';
 import 'package:naavis_pos/features/checkout/domain/cart_item_model.dart';
 import 'package:naavis_pos/features/checkout/presentation/providers/cart_provider.dart';
@@ -114,12 +115,14 @@ void main() {
   });
 
   group('DisplayOptions', () {
-    test('arranca con ambos toggles apagados', () async {
+    test('arranca con ambos toggles apagados y tolerancia por defecto',
+        () async {
       final container = makeContainer();
       await Future<void>.delayed(Duration.zero);
       final options = container.read(displayOptionsProvider);
       expect(options.showInvisible, isFalse);
       expect(options.showOutOfStock, isFalse);
+      expect(options.fuzzyTolerance, kDefaultFuzzyTolerance);
     });
 
     test('los toggles se persisten en SharedPreferences', () async {
@@ -137,6 +140,37 @@ void main() {
       expect(second.read(displayOptionsProvider).showOutOfStock, isFalse);
       await Future<void>.delayed(Duration.zero);
       expect(second.read(displayOptionsProvider).showOutOfStock, isTrue);
+    });
+
+    test('la tolerancia difusa se acota y persiste en SharedPreferences',
+        () async {
+      final container = makeContainer();
+      await Future<void>.delayed(Duration.zero);
+
+      final notifier = container.read(displayOptionsProvider.notifier);
+      notifier.setFuzzyTolerance(-5);
+      expect(
+        container.read(displayOptionsProvider).fuzzyTolerance,
+        kMinFuzzyTolerance,
+      );
+
+      notifier.setFuzzyTolerance(99);
+      expect(
+        container.read(displayOptionsProvider).fuzzyTolerance,
+        kMaxFuzzyTolerance,
+      );
+
+      notifier.setFuzzyTolerance(0);
+      await Future<void>.delayed(Duration.zero);
+
+      final second = ProviderContainer();
+      addTearDown(second.dispose);
+      expect(
+        second.read(displayOptionsProvider).fuzzyTolerance,
+        kDefaultFuzzyTolerance,
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(second.read(displayOptionsProvider).fuzzyTolerance, 0);
     });
   });
 }

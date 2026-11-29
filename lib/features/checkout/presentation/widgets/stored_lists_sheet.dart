@@ -1,32 +1,51 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../data/models/exchange_rate.dart';
+import '../../domain/cart_item_model.dart';
 import '../../domain/stored_list_model.dart';
 import '../providers/cart_provider.dart';
 import '../providers/stored_lists_provider.dart';
 
+/// Resultado devuelto al cargar una lista desde [StoredListsSheet].
+class StoredListLoadResult {
+  final String loadedListName;
+  final String? savedQuickListName;
+
+  const StoredListLoadResult({
+    required this.loadedListName,
+    this.savedQuickListName,
+  });
+}
+
 /// Hoja para administrar las listas de artículos guardadas por el cajero:
-/// - **Cargar**: copia la lista al carrito (agregando o reemplazando, según
-///   el estado actual del carrito).
+/// - **Previsualizar**: permite revisar los artículos, cantidades y montos
+///   antes de cargar la lista al carrito.
+/// - **Cargar**: mueve la lista al carrito (eliminándola de las listas
+///   guardadas). Si el carrito ya tiene artículos, ofrece guardarlos en una
+///   lista rápida auto-nombrada, descartarlos o agregarlos.
 /// - **Renombrar / Eliminar**: mantienen la biblioteca local de listas.
 ///
-/// Al cargar una lista exitosamente la hoja se cierra y el botón que la abrió
-/// recibe `true` (para mostrar el aviso sobre el Scaffold del POS).
+/// Al cargar una lista exitosamente la hoja se cierra y devuelve
+/// [StoredListLoadResult] (para mostrar el aviso sobre el Scaffold del POS).
 class StoredListsSheet extends ConsumerWidget {
   const StoredListsSheet({super.key});
 
-  /// Devuelve `true` si el cajero cargó una lista al carrito.
-  static Future<bool?> show(BuildContext context) {
-    return showModalBottomSheet<bool>(
+  /// Devuelve el resultado de carga si el cajero aplicó una lista al carrito.
+  static Future<StoredListLoadResult?> show(BuildContext context) {
+    return showModalBottomSheet<StoredListLoadResult>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
       builder: (_) => const FractionallySizedBox(
         heightFactor: 0.8,
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: StoredListsSheet(),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: StoredListsSheet(),
+          ),
         ),
       ),
     );
@@ -35,6 +54,8 @@ class StoredListsSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final listsAsync = ref.watch(storedListsProvider);
+    // Mantiene hidratado el carrito aunque la hoja se abra de forma aislada.
+    ref.watch(cartProvider);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -84,49 +105,92 @@ class StoredListsSheet extends ConsumerWidget {
       separatorBuilder: (_, _) => const Divider(height: 1),
       itemBuilder: (context, index) {
         final list = lists[index];
-        return ListTile(
-          contentPadding: EdgeInsets.zero,
-          dense: true,
-          leading: const Icon(Icons.bookmark, color: Colors.indigo),
-          title: Text(
-            list.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontWeight: FontWeight.w600),
-          ),
-          subtitle: Text(
-            '${list.totalQuantity} artículos · \$${list.subtotal.toStringAsFixed(2)}\n'
-            '${_formatDate(list.createdAt)}',
-            style: const TextStyle(fontSize: 12),
-          ),
-          isThreeLine: true,
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-                icon: const Icon(Icons.add_shopping_cart, size: 20),
-                tooltip: 'Cargar al carrito',
-                onPressed: () => _loadIntoCart(context, ref, list),
-              ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-                icon: const Icon(Icons.edit_outlined, size: 20),
-                tooltip: 'Renombrar',
-                onPressed: () => _rename(context, ref, list),
-              ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-                icon: const Icon(
-                  Icons.delete_outline,
-                  size: 20,
-                  color: Colors.red,
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => _previewList(context, ref, list),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.bookmark, color: Colors.indigo),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              list.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 15,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${list.totalQuantity} artículos · '
+                              '\$${list.subtotal.toStringAsFixed(2)} · '
+                              '${_formatDate(list.createdAt)}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: Colors.black54,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                tooltip: 'Eliminar',
-                onPressed: () => _confirmDelete(context, ref, list),
+              ),
+              Wrap(
+                alignment: WrapAlignment.end,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 4,
+                children: [
+                  Tooltip(
+                    message: 'Ver artículos',
+                    child: TextButton.icon(
+                      onPressed: () => _previewList(context, ref, list),
+                      icon: const Icon(Icons.visibility_outlined, size: 18),
+                      label: const Text('Ver'),
+                    ),
+                  ),
+                  Tooltip(
+                    message: 'Cargar al carrito',
+                    child: TextButton.icon(
+                      onPressed: () => _loadIntoCart(context, ref, list),
+                      icon: const Icon(Icons.add_shopping_cart, size: 18),
+                      label: const Text('Cargar'),
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    constraints:
+                        const BoxConstraints(minWidth: 40, minHeight: 40),
+                    icon: const Icon(Icons.edit_outlined, size: 20),
+                    tooltip: 'Renombrar',
+                    onPressed: () => _rename(context, ref, list),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    constraints:
+                        const BoxConstraints(minWidth: 40, minHeight: 40),
+                    icon: const Icon(
+                      Icons.delete_outline,
+                      size: 20,
+                      color: Colors.red,
+                    ),
+                    tooltip: 'Eliminar',
+                    onPressed: () => _confirmDelete(context, ref, list),
+                  ),
+                ],
               ),
             ],
           ),
@@ -135,48 +199,270 @@ class StoredListsSheet extends ConsumerWidget {
     );
   }
 
-  /// Carga [list] al carrito. Si el carrito ya tiene artículos pregunta si
-  /// agregar o reemplazar; si se carga, cierra la hoja avisando al llamador.
+  /// Muestra el detalle de los artículos guardados en [list] con opción
+  /// directa para cargarla al carrito.
+  Future<void> _previewList(
+      BuildContext context, WidgetRef ref, StoredList list) async {
+    final rate = ref
+        .read(currentExchangeRateProvider)
+        .maybeWhen(data: (r) => r.rate, orElse: () => null);
+
+    final shouldLoad = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(list.name),
+            const SizedBox(height: 2),
+            Text(
+              '${list.totalQuantity} artículos · '
+              '${_formatDate(list.createdAt)}',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.normal,
+                color: Colors.grey,
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 360),
+            child: list.items.isEmpty
+                ? const Text(
+                    'Esta lista no tiene artículos.',
+                    style: TextStyle(color: Colors.grey),
+                  )
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: ListView.separated(
+                          shrinkWrap: true,
+                          itemCount: list.items.length,
+                          separatorBuilder: (_, _) => const Divider(height: 1),
+                          itemBuilder: (_, index) {
+                            final item = list.items[index];
+                            final lineUsd = item.total;
+                            final lineBs =
+                                rate != null ? lineUsd * rate : null;
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          item.productName,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                            fontSize: 14,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          '${item.quantity} × '
+                                          '\$${item.price.toStringAsFixed(2)}',
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            color: Colors.grey,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Column(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      Text(
+                                        '\$${lineUsd.toStringAsFixed(2)}',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          color: Colors.indigo,
+                                        ),
+                                      ),
+                                      if (lineBs != null)
+                                        Text(
+                                          'Bs. ${lineBs.toStringAsFixed(2)}',
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: Colors.grey,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      const Divider(height: 16),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'Total',
+                            style: TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                '\$${list.subtotal.toStringAsFixed(2)}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.indigo,
+                                ),
+                              ),
+                              if (rate != null)
+                                Text(
+                                  'Bs. ${(list.subtotal * rate).toStringAsFixed(2)}',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: Colors.grey,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cerrar'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(Icons.add_shopping_cart, size: 18),
+            label: const Text('Cargar al carrito'),
+          ),
+        ],
+      ),
+    );
+
+    if (shouldLoad == true && context.mounted) {
+      await _loadIntoCart(context, ref, list);
+    }
+  }
+
+  /// Carga [list] al carrito y la quita de las listas guardadas. Si el
+  /// carrito ya tiene artículos pregunta si guardarlos en una lista rápida
+  /// auto-nombrada antes de reemplazar, descartarlos o agregar al carrito.
   Future<void> _loadIntoCart(
       BuildContext context, WidgetRef ref, StoredList list) async {
+    final currentCart = List<CartItem>.from(ref.read(cartProvider));
     final cartNotifier = ref.read(cartProvider.notifier);
-    final cartCount = ref.read(cartProvider).length;
+    final listsNotifier = ref.read(storedListsProvider.notifier);
 
-    var mode = _LoadMode.add;
-    if (cartCount > 0) {
-      mode = await showDialog<_LoadMode>(
-            context: context,
-            builder: (ctx) => AlertDialog(
-              title: const Text('Cargar lista al carrito'),
-              content: Text(
-                'El carrito ya tiene $cartCount artículo(s). ¿Cómo quieres '
-                'cargar "${list.name}"?',
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx, _LoadMode.add),
-                  child: const Text('Agregar a lo actual'),
-                ),
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('Cancelar'),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(ctx, _LoadMode.replace),
-                  child: const Text('Reemplazar carrito'),
-                ),
-              ],
-            ),
-          ) ??
-          _LoadMode.cancel;
+    if (currentCart.isEmpty) {
+      cartNotifier.addItems(list.items, replace: true);
+      await listsNotifier.deleteList(list.id);
+      if (context.mounted) {
+        Navigator.of(context).pop(
+          StoredListLoadResult(loadedListName: list.name),
+        );
+      }
+      return;
     }
+
+    final existing = ref.read(storedListsProvider).value ?? const <StoredList>[];
+    final quickName = nextAvailableListName(existing, prefix: 'Lista rápida');
+    final cartTotalQty =
+        currentCart.fold<int>(0, (sum, item) => sum + item.quantity);
+
+    final mode = await showDialog<_LoadMode>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text('Cargar "${list.name}"'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'El carrito actual tiene $cartTotalQty artículo(s). '
+                    '¿Qué quieres hacer con ellos?',
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    onPressed: () =>
+                        Navigator.pop(ctx, _LoadMode.saveAndReplace),
+                    icon: const Icon(Icons.bookmark_add_outlined),
+                    label: Text('Guardar en "$quickName" y reemplazar'),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.red,
+                      side: const BorderSide(color: Colors.red),
+                    ),
+                    onPressed: () =>
+                        Navigator.pop(ctx, _LoadMode.discardAndReplace),
+                    icon: const Icon(Icons.delete_outline),
+                    label: const Text('Descartar carrito y reemplazar'),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.pop(ctx, _LoadMode.add),
+                    icon: const Icon(Icons.add_shopping_cart),
+                    label: const Text('Agregar al carrito actual'),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, _LoadMode.cancel),
+                child: const Text('Cancelar'),
+              ),
+            ],
+          ),
+        ) ??
+        _LoadMode.cancel;
+
     if (mode == _LoadMode.cancel) return;
 
-    cartNotifier.addItems(list.items, replace: mode == _LoadMode.replace);
+    String? savedQuickListName;
+    switch (mode) {
+      case _LoadMode.saveAndReplace:
+        cartNotifier.addItems(list.items, replace: true);
+        await listsNotifier.deleteList(list.id);
+        await listsNotifier.addList(name: quickName, items: currentCart);
+        savedQuickListName = quickName;
+      case _LoadMode.discardAndReplace:
+        cartNotifier.addItems(list.items, replace: true);
+        await listsNotifier.deleteList(list.id);
+      case _LoadMode.add:
+        cartNotifier.addItems(list.items, replace: false);
+        await listsNotifier.deleteList(list.id);
+      case _LoadMode.cancel:
+        return;
+    }
+
     if (context.mounted) {
       // Cierra la hoja y avisa al botón del POS para el SnackBar (el que se
       // mostraría desde aquí quedaría detrás de la hoja modal en móvil).
-      Navigator.of(context).pop(true);
+      Navigator.of(context).pop(
+        StoredListLoadResult(
+          loadedListName: list.name,
+          savedQuickListName: savedQuickListName,
+        ),
+      );
     }
   }
 
@@ -249,4 +535,4 @@ class StoredListsSheet extends ConsumerWidget {
   }
 }
 
-enum _LoadMode { add, replace, cancel }
+enum _LoadMode { saveAndReplace, discardAndReplace, add, cancel }

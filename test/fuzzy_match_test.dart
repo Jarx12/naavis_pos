@@ -98,4 +98,39 @@ void main() {
       expect(maxTypoDistance('54321'), 0);
     });
   });
+
+  group('fuzzyMatch y maxTypoDistance — tolerancia configurable', () {
+    test('maxTypos 0 desactiva la tolerancia y deja solo subcadena exacta', () {
+      expect(maxTypoDistance('zapatoss', maxTypos: 0), 0);
+      expect(fuzzyMatch('zap', 'Zapatos Deportivos', maxTypos: 0), isTrue);
+      expect(fuzzyMatch('coca', 'Coca Cola 2L', maxTypos: 0), isTrue);
+      expect(fuzzyMatch('coqa', 'Coca Cola', maxTypos: 0), isFalse);
+      expect(fuzzyMatch('zapatoss', 'Zapatos Negros', maxTypos: 0), isFalse);
+    });
+
+    test('maxTypos 1 limita consultas largas a 1 edición', () {
+      expect(maxTypoDistance('abcdefg', maxTypos: 1), 1);
+      expect(fuzzyMatch('coqa', 'Coca Cola', maxTypos: 1), isTrue);
+      expect(fuzzyMatch('zapatoss', 'Zapatos Negros', maxTypos: 1), isTrue);
+      // 2 ediciones ("zxpatillax" -> "zapatillas"): pasa con 2, falla con 1.
+      expect(fuzzyMatch('zxpatillax', 'Zapatillas', maxTypos: 2), isTrue);
+      expect(fuzzyMatch('zxpatillax', 'Zapatillas', maxTypos: 1), isFalse);
+    });
+
+    test('maxTypos 3 y 4 amplían el presupuesto sin romper numéricos ni extremos',
+        () {
+      expect(maxTypoDistance('perro', maxTypos: 3), 2);
+      expect(fuzzyMatch('perro', 'Pera', maxTypos: 3), isTrue);
+
+      // 8 chars con 4 sustituciones vs "abcdefgh" (distancia = 4).
+      expect(fuzzyMatch('abcdwxyz', 'abcdefgh', maxTypos: 3), isFalse);
+      expect(fuzzyMatch('abcdwxyz', 'abcdefgh', maxTypos: 4), isTrue);
+
+      // Clamping fuera de rango y códigos numéricos intactos.
+      expect(maxTypoDistance('abcdwxyz', maxTypos: -5), 0);
+      expect(maxTypoDistance('abcdefghij', maxTypos: 99), kMaxFuzzyTolerance);
+      expect(maxTypoDistance('54321', maxTypos: 4), 0);
+      expect(fuzzyMatch('54321', 'Código 54322', maxTypos: 4), isFalse);
+    });
+  });
 }

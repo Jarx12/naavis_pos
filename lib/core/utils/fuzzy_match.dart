@@ -1,35 +1,52 @@
 /// Búsqueda difusa (tolerante a typos) para el POS.
 ///
 /// La coincidencia exacta por subcadena tiene prioridad siempre; la
-/// tolerancia a errores de tipeo se agrega como un presupuesto de
-/// ediciones que crece con el largo de la consulta (1 edición para
-/// consultas de 3-6 chars y 2 para las de 7 o más, lo que equivale a
-/// exigir una similitud normalizada de ~0.7-0.8 en los matches difusos).
+/// tolerancia a errores de tipeo es configurable mediante `maxTypos`
+/// (por defecto [kDefaultFuzzyTolerance] = 2) como un presupuesto de
+/// ediciones que escala con el largo de la consulta.
 /// Así un "zapatoss" encuentra "zapatos", pero una consulta corta ("ab")
 /// o un código numérico ("54321") no traen media tienda por ruido.
 library;
 
 import 'dart:math' as math;
 
-/// Tope de ediciones toleradas, sin importar cuán larga sea la consulta.
-/// Evita que consultas largas con errores gruesos peguen con todo.
-const int _kMaxTypoDistanceCap = 2;
+/// Mínimo nivel configurable de tolerancia a typos (0 = búsqueda exacta).
+const int kMinFuzzyTolerance = 0;
+
+/// Máximo nivel configurable de tolerancia a typos.
+const int kMaxFuzzyTolerance = 4;
+
+/// Nivel por defecto de tolerancia a typos.
+const int kDefaultFuzzyTolerance = 2;
 
 /// Máximo número de ediciones (typos) que se toleran para una consulta
-/// de cierto largo.
+/// de cierto largo dado el presupuesto máximo [maxTypos].
 ///
+/// - `maxTypos == 0`: 0 (solo coincidencia exacta).
 /// - Menos de 3 caracteres: 0 (solo subcadena exacta; nada de ruido).
-/// - 3 a 6 caracteres: 1 edición.
-/// - 7 o más: 2 ediciones (tope).
+/// - Para `maxTypos <= 2`: 3-6 chars -> `min(1, maxTypos)`; 7+ chars -> `maxTypos`.
+/// - Para `maxTypos` 3-4: 3-4 chars -> 1, 5-6 chars -> 2, 7+ chars -> `min(maxTypos, length ~/ 2)`.
 ///
 /// Las consultas puramente numéricas se tratan como códigos/barcodes y
 /// no toleran ningún error.
-int maxTypoDistance(String query) {
+int maxTypoDistance(
+  String query, {
+  int maxTypos = kDefaultFuzzyTolerance,
+}) {
+  final cap = maxTypos.clamp(kMinFuzzyTolerance, kMaxFuzzyTolerance);
+  if (cap == 0) return 0;
   final q = _normalize(query);
   if (int.tryParse(q) != null) return 0;
   if (q.length < 3) return 0;
-  if (q.length <= 6) return 1;
-  return _kMaxTypoDistanceCap;
+  if (cap <= 2) {
+    if (q.length <= 6) return math.min(1, cap);
+    return cap;
+  }
+  // Para tolerancias altas (3-4): 3-4 chars siguen en 1 para evitar ruido,
+  // 5-6 chars suben a 2 y 7+ usan el tope sin pasar la mitad del largo.
+  if (q.length <= 4) return 1;
+  if (q.length <= 6) return 2;
+  return math.min(cap, q.length ~/ 2);
 }
 
 /// Similitud normalizada entre dos textos en el rango [0, 1], donde 1 es
@@ -45,13 +62,19 @@ double fuzzySimilarity(String a, String b) {
   return 1 - (distance / maxLen);
 }
 
-/// true si [query] pega contra [text] tolerando pequeños typos.
+/// true si [query] pega contra [text] tolerando hasta [maxTypos] errores
+/// según el largo de la consulta.
 ///
 /// Coincidencia exacta (case-insensitive) por subcadena primero; si no
-/// pega, se toleran las ediciones indicadas por [maxTypoDistance]. Una
+/// pega, se toleran las ediciones indicadas por [maxTypoDistance]. Con
+/// `maxTypos == 0` solo aplica coincidencia exacta por subcadena. Una
 /// consulta de varias palabras debe pegar palabra por palabra contra el
 /// texto (por prefijo exacto o con sus typos).
-bool fuzzyMatch(String query, String text) {
+bool fuzzyMatch(
+  String query,
+  String text, {
+  int maxTypos = kDefaultFuzzyTolerance,
+}) {
   final q = _normalize(query);
   final t = _normalize(text);
   if (q.isEmpty) return true;
@@ -61,7 +84,7 @@ bool fuzzyMatch(String query, String text) {
   // tipear y cualquier búsqueda sin errores.
   if (t.contains(q)) return true;
 
-  final allowed = maxTypoDistance(q);
+  final allowed = maxTypoDistance(q, maxTypos: maxTypos);
   if (allowed == 0) return false;
 
   final textWords = _splitWords(t);

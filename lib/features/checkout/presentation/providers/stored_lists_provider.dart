@@ -6,12 +6,14 @@ import '../../domain/stored_list_model.dart';
 
 /// Estado de las listas de artículos guardadas por el cajero.
 class StoredListsNotifier extends AsyncNotifier<List<StoredList>> {
+  int _idSeq = 0;
+
   @override
   Future<List<StoredList>> build() {
     return ref.watch(storedListsRepositoryProvider).loadAll();
   }
 
-  String _newId() => DateTime.now().microsecondsSinceEpoch.toString();
+  String _newId() => '${DateTime.now().microsecondsSinceEpoch}_${_idSeq++}';
 
   /// Crea una lista nueva con [name] y los [items] dados, y la persiste.
   Future<StoredList> addList({

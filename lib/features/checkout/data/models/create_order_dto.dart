@@ -1,7 +1,7 @@
 class CreateOrderIn {
   final String customerName;
   final String deliveryType; // "PICKUP", "DELIVERY", "NACIONAL"
-  final String paymentMethod; // "PAYPAL", "BINANCE", "PAGOMOVIL", "EFECTIVO_USD", "EFECTIVO_BS"
+  final String paymentMethod; // "PAYPAL", "BINANCE", "PAGOMOVIL", "TERMINAL_POS", "EFECTIVO_USD", "EFECTIVO_BS"
   final String? paymentRef;
   final String? couponCode;
   final double discountVolumen;

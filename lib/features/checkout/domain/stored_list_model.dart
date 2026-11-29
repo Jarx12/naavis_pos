@@ -31,3 +31,20 @@ class StoredList {
     );
   }
 }
+
+/// Genera el siguiente nombre disponible con el [prefix] dado
+/// (ej. "Lista 1", "Lista rápida 1") sin colisionar con [existing]
+/// (comparación insensible a mayúsculas/espacios).
+String nextAvailableListName(
+  List<StoredList> existing, {
+  String prefix = 'Lista',
+}) {
+  final used = {
+    for (final l in existing) l.name.trim().toLowerCase(),
+  };
+  var n = 1;
+  while (used.contains('$prefix $n'.toLowerCase())) {
+    n++;
+  }
+  return '$prefix $n';
+}
